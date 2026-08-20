@@ -5,6 +5,11 @@ const config: ExpoConfig = {
   slug: 'matryoshka-vault',
   version: '0.1.0',
   orientation: 'portrait',
+  extra: {
+    eas: {
+      projectId: '0d7455dc-b917-4193-90a4-d108f55672f2',
+    },
+  },
   android: {
     package: 'com.gleb.matryoshkavault',
     blockedPermissions: [
