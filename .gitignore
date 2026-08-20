@@ -1,0 +1,15 @@
+node_modules/
+.expo/
+android/
+dist/
+coverage/
+*.jks
+*.keystore
+.env
+.env.*
+!.env.example
+work/
+outputs/
+pnpm-debug.log*
+npm-debug.log*
+*.dat
