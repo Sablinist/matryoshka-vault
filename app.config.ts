@@ -3,7 +3,7 @@ import type { ExpoConfig } from 'expo/config';
 const config: ExpoConfig = {
   name: 'Фразомер',
   slug: 'matryoshka-vault',
-  version: '0.1.0',
+  version: '0.1.1',
   orientation: 'portrait',
   extra: {
     eas: {
@@ -12,6 +12,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: 'com.gleb.matryoshkavault',
+    versionCode: 2,
     blockedPermissions: [
       'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.WRITE_EXTERNAL_STORAGE',

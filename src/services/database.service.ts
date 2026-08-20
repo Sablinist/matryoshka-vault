@@ -1,7 +1,13 @@
 import * as Crypto from 'expo-crypto';
 import * as SQLite from 'expo-sqlite';
 
-import type { DecoyNote, MoodEntry, PrivateNote, VaultMedia } from '@/types/models';
+import type {
+  DecoyComment,
+  DecoyNote,
+  MoodEntry,
+  PrivateNote,
+  VaultMedia,
+} from '@/types/models';
 
 let decoyDb: SQLite.SQLiteDatabase | null = null;
 let vaultDb: SQLite.SQLiteDatabase | null = null;
@@ -10,7 +16,7 @@ const mapDecoy = (row: Record<string, unknown>): DecoyNote => ({
   id: String(row.id),
   title: String(row.title),
   body: String(row.body),
-  comment: String(row.comment ?? ''),
+  commentCount: Number(row.comment_count ?? 0),
   isGateway: Boolean(row.is_gateway),
   createdAt: Number(row.created_at),
   updatedAt: Number(row.updated_at),
@@ -54,6 +60,7 @@ export async function initializeDecoyDatabase(): Promise<void> {
   decoyDb = await SQLite.openDatabaseAsync('decoy.db');
   await decoyDb.execAsync(`
     PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS decoy_notes (
       id TEXT PRIMARY KEY NOT NULL,
       title TEXT NOT NULL,
@@ -63,11 +70,28 @@ export async function initializeDecoyDatabase(): Promise<void> {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS decoy_comments (
+      id TEXT PRIMARY KEY NOT NULL,
+      note_id TEXT NOT NULL,
+      body TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (note_id) REFERENCES decoy_notes(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS decoy_comments_note_id_created_at
+      ON decoy_comments(note_id, created_at DESC);
     CREATE TABLE IF NOT EXISTS facade_moods (
       id TEXT PRIMARY KEY NOT NULL,
       mood TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
+    INSERT INTO decoy_comments (id, note_id, body, created_at)
+      SELECT lower(hex(randomblob(16))), notes.id, notes.comment, notes.updated_at
+      FROM decoy_notes AS notes
+      WHERE trim(notes.comment) <> ''
+        AND NOT EXISTS (
+          SELECT 1 FROM decoy_comments AS comments
+          WHERE comments.note_id = notes.id AND comments.body = notes.comment
+        );
   `);
 
   const seeded = await decoyDb.getFirstAsync<{ count: number }>(
@@ -158,7 +182,10 @@ export async function closeVaultDatabase(): Promise<void> {
 
 export async function listDecoyNotes(): Promise<DecoyNote[]> {
   const rows = await requireDecoyDb().getAllAsync<Record<string, unknown>>(
-    'SELECT * FROM decoy_notes ORDER BY updated_at DESC',
+    `SELECT notes.*,
+      (SELECT COUNT(*) FROM decoy_comments WHERE note_id = notes.id) AS comment_count
+      FROM decoy_notes AS notes
+      ORDER BY notes.updated_at DESC`,
   );
   return rows.map(mapDecoy);
 }
@@ -168,10 +195,9 @@ export async function saveDecoyNote(note: Partial<DecoyNote> & Pick<DecoyNote, '
   const now = Date.now();
   if (note.id) {
     await db.runAsync(
-      'UPDATE decoy_notes SET title = ?, body = ?, comment = ?, updated_at = ? WHERE id = ?',
+      'UPDATE decoy_notes SET title = ?, body = ?, updated_at = ? WHERE id = ?',
       note.title,
       note.body ?? '',
-      note.comment ?? '',
       now,
       note.id,
     );
@@ -182,10 +208,41 @@ export async function saveDecoyNote(note: Partial<DecoyNote> & Pick<DecoyNote, '
     Crypto.randomUUID(),
     note.title,
     note.body ?? '',
-    note.comment ?? '',
+    '',
     now,
     now,
   );
+}
+
+export async function listDecoyComments(noteId: string): Promise<DecoyComment[]> {
+  return requireDecoyDb().getAllAsync<DecoyComment>(
+    `SELECT id, note_id AS noteId, body, created_at AS createdAt
+      FROM decoy_comments
+      WHERE note_id = ?
+      ORDER BY created_at DESC`,
+    noteId,
+  );
+}
+
+export async function addDecoyComment(noteId: string, body: string): Promise<void> {
+  const text = body.trim();
+  if (!text) return;
+  const db = requireDecoyDb();
+  const now = Date.now();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'INSERT INTO decoy_comments VALUES (?, ?, ?, ?)',
+      Crypto.randomUUID(),
+      noteId,
+      text,
+      now,
+    );
+    await db.runAsync('UPDATE decoy_notes SET updated_at = ? WHERE id = ?', now, noteId);
+  });
+}
+
+export async function deleteDecoyComment(id: string): Promise<void> {
+  await requireDecoyDb().runAsync('DELETE FROM decoy_comments WHERE id = ?', id);
 }
 
 export async function deleteDecoyNote(id: string): Promise<void> {

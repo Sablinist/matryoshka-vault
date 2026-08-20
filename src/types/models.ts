@@ -4,10 +4,17 @@ export interface DecoyNote {
   id: string;
   title: string;
   body: string;
-  comment: string;
+  commentCount: number;
   isGateway: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface DecoyComment {
+  id: string;
+  noteId: string;
+  body: string;
+  createdAt: number;
 }
 
 export interface PrivateNote {

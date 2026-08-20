@@ -116,7 +116,13 @@ export function AccessProvider({ children }: PropsWithChildren) {
   const tryUnlockVault = useCallback(async (phrase: string) => {
     if (!(await verifyVaultTrigger(phrase))) return false;
     const vaultKey = await getOrCreateVaultKey();
-    await initializeVaultDatabase(vaultKey);
+    try {
+      await initializeVaultDatabase(vaultKey);
+    } catch {
+      throw new Error(
+        'Ключ не соответствует зашифрованной базе. Для ранней тестовой версии удалите приложение и установите сборку 0.1.1 заново.',
+      );
+    }
     setLevel('vault');
     return true;
   }, []);

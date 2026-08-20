@@ -1,15 +1,33 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
 import { EditorModal } from '@/components/EditorModal';
 import { useAccess } from '@/context/AccessContext';
-import { deleteDecoyNote, listDecoyNotes, saveDecoyNote } from '@/services/database.service';
+import {
+  addDecoyComment,
+  deleteDecoyComment,
+  deleteDecoyNote,
+  listDecoyComments,
+  listDecoyNotes,
+  saveDecoyNote,
+} from '@/services/database.service';
+import { VAULT_TRIGGER_LENGTH } from '@/services/security.service';
 import { colors, radius } from '@/theme';
-import type { DecoyNote } from '@/types/models';
+import type { DecoyComment, DecoyNote } from '@/types/models';
 import { formatDate } from '@/utils/format';
 
 export function DecoyNotesScreen() {
@@ -18,7 +36,8 @@ export function DecoyNotesScreen() {
   const [editing, setEditing] = useState<DecoyNote | null | undefined>(undefined);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [comment, setComment] = useState('');
+  const [comments, setComments] = useState<DecoyComment[]>([]);
+  const [commentDraft, setCommentDraft] = useState('');
   const [unlocking, setUnlocking] = useState(false);
 
   const refresh = useCallback(() => void listDecoyNotes().then(setNotes), []);
@@ -28,7 +47,9 @@ export function DecoyNotesScreen() {
     setEditing(note);
     setTitle(note?.title ?? '');
     setBody(note?.body ?? '');
-    setComment(note?.comment ?? '');
+    setCommentDraft('');
+    setComments([]);
+    if (note) void listDecoyComments(note.id).then(setComments);
   };
 
   const save = async () => {
@@ -37,28 +58,59 @@ export function DecoyNotesScreen() {
       id: editing?.id,
       title: title.trim(),
       body,
-      comment,
     });
     setEditing(undefined);
     refresh();
   };
 
-  const handleComment = async (value: string) => {
-    if (!editing?.isGateway || unlocking) {
-      setComment(value);
-      return;
-    }
+  const handleCommentDraft = async (value: string) => {
+    setCommentDraft(value);
+    if (
+      !editing?.isGateway ||
+      unlocking ||
+      Array.from(value).length !== VAULT_TRIGGER_LENGTH
+    ) return;
+
     setUnlocking(true);
     try {
       if (await tryUnlockVault(value)) {
-        setComment('');
+        setCommentDraft('');
         setEditing(undefined);
-      } else {
-        setComment(value);
       }
+    } catch (reason) {
+      setCommentDraft('');
+      Alert.alert(
+        'Хранилище не открылось',
+        reason instanceof Error
+          ? `Ключ или база текущей тестовой установки повреждены. ${reason.message}`
+          : 'Не удалось открыть приватное хранилище.',
+      );
     } finally {
       setUnlocking(false);
     }
+  };
+
+  const postComment = async () => {
+    if (!editing || !commentDraft.trim() || unlocking) return;
+    await addDecoyComment(editing.id, commentDraft);
+    setCommentDraft('');
+    setComments(await listDecoyComments(editing.id));
+    refresh();
+  };
+
+  const removeComment = (comment: DecoyComment) => {
+    if (!editing) return;
+    Alert.alert('Удалить комментарий?', comment.body, [
+      { text: 'Отмена', style: 'cancel' },
+      {
+        text: 'Удалить',
+        style: 'destructive',
+        onPress: () => void deleteDecoyComment(comment.id).then(async () => {
+          setComments(await listDecoyComments(editing.id));
+          refresh();
+        }),
+      },
+    ]);
   };
 
   const remove = (note: DecoyNote) => {
@@ -101,7 +153,13 @@ export function DecoyNotesScreen() {
                 <Ionicons name="chevron-forward" size={18} color={colors.muted} />
               </View>
               <Text style={styles.preview} numberOfLines={2}>{item.body || 'Пустая заметка'}</Text>
-              <Text style={styles.date}>{formatDate(item.updatedAt)}</Text>
+              <View style={styles.noteFooter}>
+                <Text style={styles.date}>{formatDate(item.updatedAt)}</Text>
+                <View style={styles.commentCount}>
+                  <Ionicons name="chatbubble-outline" size={13} color={colors.decoy} />
+                  <Text style={styles.commentCountText}>{item.commentCount}</Text>
+                </View>
+              </View>
             </Card>
           </Pressable>
         )}
@@ -128,17 +186,62 @@ export function DecoyNotesScreen() {
           multiline
           textAlignVertical="top"
         />
-        {editing?.isGateway && (
+        {editing ? (
           <View style={styles.commentBlock}>
-            <Text style={styles.commentLabel}>Комментарий</Text>
-            <TextInput
-              value={comment}
-              onChangeText={(value) => void handleComment(value)}
-              placeholder="Добавить комментарий…"
-              placeholderTextColor={colors.muted}
-              style={styles.commentInput}
-            />
+            <View style={styles.commentHeader}>
+              <Text style={styles.commentLabel}>Комментарии</Text>
+              <Text style={styles.commentTotal}>{comments.length}</Text>
+            </View>
+            <View style={styles.commentComposer}>
+              <TextInput
+                value={commentDraft}
+                onChangeText={(value) => void handleCommentDraft(value)}
+                placeholder="Написать комментарий…"
+                placeholderTextColor={colors.muted}
+                style={styles.commentInput}
+                multiline
+                editable={!unlocking}
+              />
+              <Pressable
+                accessibilityLabel="Добавить комментарий"
+                disabled={!commentDraft.trim() || unlocking}
+                onPress={() => void postComment()}
+                style={({ pressed }) => [
+                  styles.sendButton,
+                  (!commentDraft.trim() || unlocking || pressed) && styles.sendButtonDisabled,
+                ]}
+              >
+                {unlocking ? (
+                  <ActivityIndicator size="small" color={colors.white} />
+                ) : (
+                  <Ionicons name="arrow-up" size={20} color={colors.white} />
+                )}
+              </Pressable>
+            </View>
+            <ScrollView style={styles.commentsList} nestedScrollEnabled>
+              {comments.length === 0 ? (
+                <Text style={styles.noComments}>Комментариев пока нет</Text>
+              ) : (
+                comments.map((item) => (
+                  <View key={item.id} style={styles.commentCard}>
+                    <View style={styles.commentBodyRow}>
+                      <Text style={styles.commentBody}>{item.body}</Text>
+                      <Pressable
+                        accessibilityLabel="Удалить комментарий"
+                        hitSlop={10}
+                        onPress={() => removeComment(item)}
+                      >
+                        <Ionicons name="trash-outline" size={16} color={colors.muted} />
+                      </Pressable>
+                    </View>
+                    <Text style={styles.commentDate}>{formatDate(item.createdAt)}</Text>
+                  </View>
+                ))
+              )}
+            </ScrollView>
           </View>
+        ) : (
+          <Text style={styles.newNoteHint}>Сохраните заметку, чтобы добавлять комментарии</Text>
         )}
         <View style={styles.modalActions}>
           <Button label="Сохранить" tone="decoy" onPress={() => void save()} />
@@ -172,10 +275,14 @@ const styles = StyleSheet.create({
   noteTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   noteTitle: { color: colors.ink, fontSize: 18, fontWeight: '800', flex: 1 },
   preview: { color: colors.muted, fontSize: 14, lineHeight: 21 },
+  noteFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   date: { color: colors.decoy, fontSize: 12, fontWeight: '700' },
+  commentCount: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  commentCountText: { color: colors.decoy, fontSize: 12, fontWeight: '700' },
   titleInput: { fontSize: 25, fontWeight: '800', color: colors.ink, paddingVertical: 12 },
   bodyInput: {
-    minHeight: 220,
+    minHeight: 145,
+    maxHeight: 210,
     color: colors.ink,
     fontSize: 16,
     lineHeight: 24,
@@ -184,15 +291,52 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.line,
   },
   commentBlock: { marginTop: 18, gap: 8 },
+  commentHeader: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   commentLabel: { color: colors.muted, fontSize: 13, fontWeight: '700' },
+  commentTotal: {
+    minWidth: 22,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    color: colors.decoy,
+    backgroundColor: colors.decoySoft,
+    textAlign: 'center',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  commentComposer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   commentInput: {
-    minHeight: 50,
+    flex: 1,
+    minHeight: 48,
+    maxHeight: 96,
     borderRadius: radius.md,
     borderWidth: 1,
     borderColor: colors.line,
     backgroundColor: colors.surface,
     color: colors.ink,
     paddingHorizontal: 14,
+    paddingVertical: 12,
   },
+  sendButton: {
+    width: 48,
+    height: 48,
+    borderRadius: radius.md,
+    backgroundColor: colors.decoy,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sendButtonDisabled: { opacity: 0.45 },
+  commentsList: { maxHeight: 175 },
+  noComments: { color: colors.muted, fontSize: 13, paddingVertical: 8 },
+  commentCard: {
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+    gap: 5,
+  },
+  commentBodyRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  commentBody: { flex: 1, color: colors.ink, fontSize: 14, lineHeight: 20 },
+  commentDate: { color: colors.muted, fontSize: 10 },
+  newNoteHint: { color: colors.muted, fontSize: 12, marginTop: 14 },
   modalActions: { marginTop: 'auto', gap: 10, paddingTop: 16 },
 });
