@@ -174,6 +174,22 @@ export async function initializeVaultDatabase(keyHex: string): Promise<void> {
   `);
 }
 
+export async function rekeyVaultDatabase(oldKeyHex: string, newKeyHex: string): Promise<void> {
+  if (!/^[a-f0-9]{64}$/i.test(oldKeyHex) || !/^[a-f0-9]{64}$/i.test(newKeyHex)) {
+    throw new Error('Invalid vault rekey material');
+  }
+  const opened = await SQLite.openDatabaseAsync('vault.db');
+  try {
+    await opened.execAsync(`PRAGMA key = "x'${oldKeyHex}'";`);
+    await opened.getFirstAsync('SELECT COUNT(*) AS count FROM sqlite_master');
+    await opened.execAsync('PRAGMA wal_checkpoint(TRUNCATE);');
+    await opened.execAsync(`PRAGMA rekey = "x'${newKeyHex}'";`);
+    await opened.getFirstAsync('SELECT COUNT(*) AS count FROM sqlite_master');
+  } finally {
+    await opened.closeAsync();
+  }
+}
+
 export async function closeVaultDatabase(): Promise<void> {
   if (!vaultDb) return;
   await vaultDb.closeAsync();

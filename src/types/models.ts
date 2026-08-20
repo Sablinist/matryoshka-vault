@@ -1,4 +1,10 @@
-export type AccessLevel = 'facade' | 'pin' | 'decoy' | 'vault';
+export type AccessLevel =
+  | 'setup'
+  | 'facade'
+  | 'pin'
+  | 'decoy'
+  | 'vault-password'
+  | 'vault';
 
 export interface DecoyNote {
   id: string;

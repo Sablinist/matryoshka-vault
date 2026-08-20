@@ -25,13 +25,12 @@ import {
   listDecoyNotes,
   saveDecoyNote,
 } from '@/services/database.service';
-import { VAULT_TRIGGER_LENGTH } from '@/services/security.service';
 import { colors, radius } from '@/theme';
 import type { DecoyComment, DecoyNote } from '@/types/models';
 import { formatDate } from '@/utils/format';
 
 export function DecoyNotesScreen() {
-  const { lock, tryUnlockVault } = useAccess();
+  const { lock, triggerLength, tryUnlockVault } = useAccess();
   const [notes, setNotes] = useState<DecoyNote[]>([]);
   const [editing, setEditing] = useState<DecoyNote | null | undefined>(undefined);
   const [title, setTitle] = useState('');
@@ -68,7 +67,8 @@ export function DecoyNotesScreen() {
     if (
       !editing?.isGateway ||
       unlocking ||
-      Array.from(value).length !== VAULT_TRIGGER_LENGTH
+      triggerLength == null ||
+      Array.from(value.normalize('NFC')).length !== triggerLength
     ) return;
 
     setUnlocking(true);
@@ -78,12 +78,11 @@ export function DecoyNotesScreen() {
         setEditing(undefined);
       }
     } catch (reason) {
-      setCommentDraft('');
       Alert.alert(
-        'Хранилище не открылось',
+        'Не удалось проверить фразу',
         reason instanceof Error
-          ? `Ключ или база текущей тестовой установки повреждены. ${reason.message}`
-          : 'Не удалось открыть приватное хранилище.',
+          ? reason.message
+          : 'Попробуйте ещё раз.',
       );
     } finally {
       setUnlocking(false);
