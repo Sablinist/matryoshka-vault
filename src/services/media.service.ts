@@ -16,6 +16,10 @@ export async function ensureMediaDirectory(): Promise<void> {
   await FileSystem.makeDirectoryAsync(MEDIA_DIRECTORY, { intermediates: true });
 }
 
+export async function deleteAllVaultMedia(): Promise<void> {
+  await FileSystem.deleteAsync(VAULT_ROOT, { idempotent: true });
+}
+
 function safeExtension(fileName: string | null | undefined, mimeType: string | null | undefined): string {
   const fromName = fileName?.match(/\.([a-z0-9]{1,8})$/i)?.[1]?.toLowerCase();
   if (fromName) return fromName;

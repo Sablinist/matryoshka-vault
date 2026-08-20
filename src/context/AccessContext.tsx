@@ -25,6 +25,7 @@ import {
   hasSecuritySetup,
   recordFailedAttempt,
   type SecuritySetupInput,
+  type SecuritySetupOptions,
   verifyDecoyPin,
   verifyVaultTrigger,
 } from '@/services/security.service';
@@ -37,7 +38,10 @@ interface AccessContextValue {
   pinError: string | null;
   vaultPasswordError: string | null;
   triggerLength: number | null;
-  completeSetup: (input: SecuritySetupInput) => Promise<void>;
+  completeSetup: (
+    input: SecuritySetupInput,
+    options?: SecuritySetupOptions,
+  ) => Promise<void>;
   openPin: () => void;
   cancelPin: () => void;
   submitPin: (pin: string) => Promise<boolean>;
@@ -106,8 +110,11 @@ export function AccessProvider({ children }: PropsWithChildren) {
     }
   }, [level]);
 
-  const completeSetup = useCallback(async (input: SecuritySetupInput) => {
-    const configuredTriggerLength = await configureSecurity(input);
+  const completeSetup = useCallback(async (
+    input: SecuritySetupInput,
+    options?: SecuritySetupOptions,
+  ) => {
+    const configuredTriggerLength = await configureSecurity(input, options);
     configuredRef.current = true;
     setTriggerLength(configuredTriggerLength);
     setPinError(null);

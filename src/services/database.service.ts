@@ -1,4 +1,5 @@
 import * as Crypto from 'expo-crypto';
+import * as FileSystem from 'expo-file-system/legacy';
 import * as SQLite from 'expo-sqlite';
 
 import type {
@@ -187,6 +188,15 @@ export async function rekeyVaultDatabase(oldKeyHex: string, newKeyHex: string): 
     await opened.getFirstAsync('SELECT COUNT(*) AS count FROM sqlite_master');
   } finally {
     await opened.closeAsync();
+  }
+}
+
+export async function deleteVaultDatabase(): Promise<void> {
+  await closeVaultDatabase();
+  const directory = SQLite.defaultDatabaseDirectory.replace(/^file:\/\//, '');
+  const databaseUri = `file://${directory}/vault.db`;
+  for (const suffix of ['', '-wal', '-shm', '-journal']) {
+    await FileSystem.deleteAsync(`${databaseUri}${suffix}`, { idempotent: true });
   }
 }
 

@@ -7,7 +7,12 @@ import {
   failureDelayMs,
   vaultKeyVerifier,
 } from '@/core/security-crypto';
-import { closeVaultDatabase, rekeyVaultDatabase } from '@/services/database.service';
+import {
+  closeVaultDatabase,
+  deleteVaultDatabase,
+  rekeyVaultDatabase,
+} from '@/services/database.service';
+import { deleteAllVaultMedia } from '@/services/media.service';
 
 const SECURITY_CONFIG_KEY = 'matryoshka.security.config.v2';
 const RATE_LIMIT_KEY = 'matryoshka.security.rate-limit.v2';
@@ -45,6 +50,32 @@ export interface SecuritySetupInput {
   pin: string;
   triggerPhrase: string;
   vaultPassword: string;
+}
+
+export interface SecuritySetupOptions {
+  discardUnreadableLegacyVault?: boolean;
+}
+
+export class LegacyVaultMigrationError extends Error {
+  readonly code = 'LEGACY_VAULT_UNREADABLE';
+
+  constructor() {
+    super(
+      'Старое приватное хранилище не удалось открыть. Вероятно, его ключ был повреждён ранней тестовой версией.',
+    );
+    this.name = 'LegacyVaultMigrationError';
+  }
+}
+
+export function isLegacyVaultMigrationError(
+  reason: unknown,
+): reason is LegacyVaultMigrationError {
+  return (
+    reason instanceof LegacyVaultMigrationError ||
+    (reason instanceof Error &&
+      'code' in reason &&
+      reason.code === 'LEGACY_VAULT_UNREADABLE')
+  );
 }
 
 export type RateLimitScope = 'pin' | 'vault';
@@ -148,7 +179,10 @@ export async function getVaultTriggerLength(): Promise<number | null> {
   return (await loadConfig())?.trigger.length ?? null;
 }
 
-export async function configureSecurity(input: SecuritySetupInput): Promise<number> {
+export async function configureSecurity(
+  input: SecuritySetupInput,
+  options: SecuritySetupOptions = {},
+): Promise<number> {
   const pin = input.pin;
   const triggerPhrase = input.triggerPhrase.normalize('NFC');
   const vaultPassword = input.vaultPassword;
@@ -192,14 +226,26 @@ export async function configureSecurity(input: SecuritySetupInput): Promise<numb
     },
   };
 
-  const legacyKey = await SecureStore.getItemAsync(
+  let legacyKey = await SecureStore.getItemAsync(
     LEGACY_VAULT_KEY,
     LEGACY_VAULT_KEY_OPTIONS,
   );
   if (legacyKey) {
-    if (!isHex(legacyKey, 64)) throw new Error('Старый ключ хранилища повреждён');
-    await closeVaultDatabase();
-    await rekeyVaultDatabase(legacyKey, vaultKey);
+    try {
+      if (!isHex(legacyKey, 64)) throw new LegacyVaultMigrationError();
+      await closeVaultDatabase();
+      await rekeyVaultDatabase(legacyKey, vaultKey);
+    } catch (reason) {
+      if (!options.discardUnreadableLegacyVault) {
+        throw isLegacyVaultMigrationError(reason)
+          ? reason
+          : new LegacyVaultMigrationError();
+      }
+      await deleteVaultDatabase();
+      await deleteAllVaultMedia();
+      await SecureStore.deleteItemAsync(LEGACY_VAULT_KEY, LEGACY_VAULT_KEY_OPTIONS);
+      legacyKey = null;
+    }
   }
 
   try {

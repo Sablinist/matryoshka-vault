@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -12,6 +13,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
 import { useAccess } from '@/context/AccessContext';
+import { isLegacyVaultMigrationError } from '@/services/security.service';
 import { colors, radius } from '@/theme';
 
 const nextFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 50));
@@ -27,7 +29,7 @@ export function SecuritySetupScreen() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const submit = async () => {
+  const submit = async (discardUnreadableLegacyVault = false) => {
     setError(null);
     if (!/^\d{4,8}$/.test(pin)) {
       setError('PIN должен содержать от 4 до 8 цифр');
@@ -57,15 +59,36 @@ export function SecuritySetupScreen() {
     setLoading(true);
     await nextFrame();
     try {
-      await completeSetup({ pin, triggerPhrase, vaultPassword });
+      await completeSetup(
+        { pin, triggerPhrase, vaultPassword },
+        { discardUnreadableLegacyVault },
+      );
       return;
     } catch (reason) {
+      setLoading(false);
+      if (
+        isLegacyVaultMigrationError(reason) &&
+        !discardUnreadableLegacyVault
+      ) {
+        Alert.alert(
+          'Старое хранилище повреждено',
+          'Его невозможно расшифровать прежним ключом. Удалить только старую приватную базу и приватные медиа, затем продолжить настройку? Подставные заметки и трекер сохранятся.',
+          [
+            { text: 'Отмена', style: 'cancel' },
+            {
+              text: 'Удалить и продолжить',
+              style: 'destructive',
+              onPress: () => void submit(true),
+            },
+          ],
+        );
+        return;
+      }
       setError(
         reason instanceof Error
           ? reason.message
           : 'Не удалось сохранить параметры защиты',
       );
-      setLoading(false);
     }
   };
 
@@ -134,7 +157,7 @@ export function SecuritySetupScreen() {
               value={passwordConfirmation}
               onChangeText={setPasswordConfirmation}
               placeholder="Повторите пароль"
-              onSubmitEditing={() => void submit()}
+              onSubmitEditing={() => void submit(false)}
             />
           </View>
 
@@ -143,7 +166,7 @@ export function SecuritySetupScreen() {
             label="Сохранить и начать"
             tone="vault"
             loading={loading}
-            onPress={() => void submit()}
+            onPress={() => void submit(false)}
           />
         </ScrollView>
       </KeyboardAvoidingView>
