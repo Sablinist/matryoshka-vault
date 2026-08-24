@@ -1,6 +1,6 @@
 {
   "name": "matryoshka-vault",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "main": "expo/AppEntry.js",
   "scripts": {
@@ -29,6 +29,9 @@
     "jszip": "^3.10.1",
     "react": "19.2.3",
     "react-native": "0.86.2",
+    "react-native-nitro-modules": "^0.37.0",
+    "react-native-quick-base64": "^3.0.1",
+    "react-native-quick-crypto": "1.1.7",
     "react-native-safe-area-context": "~5.7.0",
     "zod": "^4.1.12"
   },

@@ -3,7 +3,6 @@ import * as SecureStore from 'expo-secure-store';
 
 import {
   constantTimeEqual,
-  deriveKeyHex,
   failureDelayMs,
   vaultKeyVerifier,
 } from '@/core/security-crypto';
@@ -13,6 +12,7 @@ import {
   rekeyVaultDatabase,
 } from '@/services/database.service';
 import { deleteAllVaultMedia } from '@/services/media.service';
+import { deriveKeyHexAsync } from '@/services/native-kdf.service';
 
 const SECURITY_CONFIG_KEY = 'matryoshka.security.config.v2';
 const RATE_LIMIT_KEY = 'matryoshka.security.rate-limit.v2';
@@ -88,6 +88,7 @@ interface RateLimitEntry {
 type RateLimitState = Record<RateLimitScope, RateLimitEntry>;
 
 let cachedConfig: SecurityConfig | null | undefined;
+let cachedRateLimitState: RateLimitState | undefined;
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -144,9 +145,20 @@ function emptyRateLimitState(): RateLimitState {
   };
 }
 
+function cloneRateLimitState(state: RateLimitState): RateLimitState {
+  return {
+    pin: { ...state.pin },
+    vault: { ...state.vault },
+  };
+}
+
 async function loadRateLimitState(): Promise<RateLimitState> {
+  if (cachedRateLimitState) return cloneRateLimitState(cachedRateLimitState);
   const raw = await SecureStore.getItemAsync(RATE_LIMIT_KEY, RATE_LIMIT_OPTIONS);
-  if (!raw) return emptyRateLimitState();
+  if (!raw) {
+    cachedRateLimitState = emptyRateLimitState();
+    return cloneRateLimitState(cachedRateLimitState);
+  }
   try {
     const parsed = JSON.parse(raw) as Partial<RateLimitState>;
     const state = emptyRateLimitState();
@@ -161,14 +173,17 @@ async function loadRateLimitState(): Promise<RateLimitState> {
         state[scope] = entry;
       }
     }
-    return state;
+    cachedRateLimitState = state;
+    return cloneRateLimitState(state);
   } catch {
-    return emptyRateLimitState();
+    cachedRateLimitState = emptyRateLimitState();
+    return cloneRateLimitState(cachedRateLimitState);
   }
 }
 
 async function saveRateLimitState(state: RateLimitState): Promise<void> {
   await SecureStore.setItemAsync(RATE_LIMIT_KEY, JSON.stringify(state), RATE_LIMIT_OPTIONS);
+  cachedRateLimitState = cloneRateLimitState(state);
 }
 
 export async function hasSecuritySetup(): Promise<boolean> {
@@ -197,19 +212,21 @@ export async function configureSecurity(
     randomSalt(),
     randomSalt(),
   ]);
-  const pinVerifier = deriveKeyHex(pin, pinSalt, ITERATIONS.pin, 'decoy-pin');
-  const triggerVerifier = deriveKeyHex(
-    triggerPhrase,
-    triggerSalt,
-    ITERATIONS.trigger,
-    'vault-trigger',
-  );
-  const vaultKey = deriveKeyHex(
-    vaultPassword,
-    vaultSalt,
-    ITERATIONS.vault,
-    'vault-password',
-  );
+  const [pinVerifier, triggerVerifier, vaultKey] = await Promise.all([
+    deriveKeyHexAsync(pin, pinSalt, ITERATIONS.pin, 'decoy-pin'),
+    deriveKeyHexAsync(
+      triggerPhrase,
+      triggerSalt,
+      ITERATIONS.trigger,
+      'vault-trigger',
+    ),
+    deriveKeyHexAsync(
+      vaultPassword,
+      vaultSalt,
+      ITERATIONS.vault,
+      'vault-password',
+    ),
+  ]);
   const config: SecurityConfig = {
     version: 2,
     pin: { salt: pinSalt, verifier: pinVerifier, iterations: ITERATIONS.pin },
@@ -271,7 +288,12 @@ export async function configureSecurity(
 export async function verifyDecoyPin(pin: string): Promise<boolean> {
   const config = await loadConfig();
   if (!config) return false;
-  const actual = deriveKeyHex(pin, config.pin.salt, config.pin.iterations, 'decoy-pin');
+  const actual = await deriveKeyHexAsync(
+    pin,
+    config.pin.salt,
+    config.pin.iterations,
+    'decoy-pin',
+  );
   return constantTimeEqual(actual, config.pin.verifier);
 }
 
@@ -279,7 +301,7 @@ export async function verifyVaultTrigger(phrase: string): Promise<boolean> {
   const config = await loadConfig();
   const normalizedPhrase = phrase.normalize('NFC');
   if (!config || Array.from(normalizedPhrase).length !== config.trigger.length) return false;
-  const actual = deriveKeyHex(
+  const actual = await deriveKeyHexAsync(
     normalizedPhrase,
     config.trigger.salt,
     config.trigger.iterations,
@@ -291,7 +313,7 @@ export async function verifyVaultTrigger(phrase: string): Promise<boolean> {
 export async function deriveVerifiedVaultKey(password: string): Promise<string | null> {
   const config = await loadConfig();
   if (!config) return null;
-  const key = deriveKeyHex(
+  const key = await deriveKeyHexAsync(
     password,
     config.vault.salt,
     config.vault.iterations,

@@ -22,9 +22,12 @@ vi.mock('expo-secure-store', () => ({
 
 vi.mock('@/core/security-crypto', () => ({
   constantTimeEqual: vi.fn((left: string, right: string) => left === right),
-  deriveKeyHex: vi.fn(() => 'ab'.repeat(32)),
   failureDelayMs: vi.fn(() => 0),
   vaultKeyVerifier: vi.fn(() => 'cd'.repeat(32)),
+}));
+
+vi.mock('@/services/native-kdf.service', () => ({
+  deriveKeyHexAsync: vi.fn(async () => 'ab'.repeat(32)),
 }));
 
 vi.mock('@/services/database.service', () => ({

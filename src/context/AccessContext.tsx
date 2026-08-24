@@ -141,9 +141,9 @@ export function AccessProvider({ children }: PropsWithChildren) {
       return false;
     }
     if (await verifyDecoyPin(pin)) {
-      await clearFailedAttempts('pin');
       setPinError(null);
       setLevel('decoy');
+      void clearFailedAttempts('pin').catch(() => undefined);
       return true;
     }
     const delay = await recordFailedAttempt('pin');
@@ -176,9 +176,9 @@ export function AccessProvider({ children }: PropsWithChildren) {
       setVaultPasswordError('Зашифрованная база повреждена или создана с другим ключом');
       return false;
     }
-    await clearFailedAttempts('vault');
     setVaultPasswordError(null);
     setLevel('vault');
+    void clearFailedAttempts('vault').catch(() => undefined);
     return true;
   }, []);
 
