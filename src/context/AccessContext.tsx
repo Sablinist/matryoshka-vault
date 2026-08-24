@@ -17,7 +17,15 @@ import {
   initializeVaultDatabase,
 } from '@/services/database.service';
 import {
-  getOrCreateVaultKey,
+  clearFailedAttempts,
+  configureSecurity,
+  deriveVerifiedVaultKey,
+  getRateLimitRemainingMs,
+  getVaultTriggerLength,
+  hasSecuritySetup,
+  recordFailedAttempt,
+  type SecuritySetupInput,
+  type SecuritySetupOptions,
   verifyDecoyPin,
   verifyVaultTrigger,
 } from '@/services/security.service';
@@ -28,10 +36,18 @@ interface AccessContextValue {
   ready: boolean;
   error: string | null;
   pinError: string | null;
+  vaultPasswordError: string | null;
+  triggerLength: number | null;
+  completeSetup: (
+    input: SecuritySetupInput,
+    options?: SecuritySetupOptions,
+  ) => Promise<void>;
   openPin: () => void;
   cancelPin: () => void;
   submitPin: (pin: string) => Promise<boolean>;
   tryUnlockVault: (phrase: string) => Promise<boolean>;
+  submitVaultPassword: (password: string) => Promise<boolean>;
+  cancelVaultPassword: () => void;
   beginExternalInteraction: () => void;
   endExternalInteraction: () => void;
   lock: () => void;
@@ -40,18 +56,32 @@ interface AccessContextValue {
 const AccessContext = createContext<AccessContextValue | null>(null);
 const CAPTURE_KEY = 'matryoshka-secret';
 
+function secondsMessage(milliseconds: number): string {
+  return `Слишком много попыток. Подождите ${Math.max(1, Math.ceil(milliseconds / 1000))} сек.`;
+}
+
 export function AccessProvider({ children }: PropsWithChildren) {
-  const [level, setLevel] = useState<AccessLevel>('facade');
+  const [level, setLevel] = useState<AccessLevel>('setup');
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
-  const attempts = useRef(0);
-  const blockedUntil = useRef(0);
+  const [vaultPasswordError, setVaultPasswordError] = useState<string | null>(null);
+  const [triggerLength, setTriggerLength] = useState<number | null>(null);
   const externalInteractions = useRef(0);
+  const configuredRef = useRef(false);
 
   useEffect(() => {
-    void initializeDecoyDatabase()
-      .then(() => setReady(true))
+    void Promise.all([
+      initializeDecoyDatabase(),
+      hasSecuritySetup(),
+      getVaultTriggerLength(),
+    ])
+      .then(([, isConfigured, storedTriggerLength]) => {
+        configuredRef.current = isConfigured;
+        setTriggerLength(storedTriggerLength);
+        setLevel(isConfigured ? 'facade' : 'setup');
+        setReady(true);
+      })
       .catch((reason: unknown) => {
         setError(reason instanceof Error ? reason.message : 'Не удалось открыть базу');
         setReady(true);
@@ -59,8 +89,9 @@ export function AccessProvider({ children }: PropsWithChildren) {
   }, []);
 
   const lock = useCallback(() => {
-    setLevel('facade');
+    setLevel(configuredRef.current ? 'facade' : 'setup');
     setPinError(null);
+    setVaultPasswordError(null);
     void closeVaultDatabase().catch(() => undefined);
   }, []);
 
@@ -79,6 +110,18 @@ export function AccessProvider({ children }: PropsWithChildren) {
     }
   }, [level]);
 
+  const completeSetup = useCallback(async (
+    input: SecuritySetupInput,
+    options?: SecuritySetupOptions,
+  ) => {
+    const configuredTriggerLength = await configureSecurity(input, options);
+    configuredRef.current = true;
+    setTriggerLength(configuredTriggerLength);
+    setPinError(null);
+    setVaultPasswordError(null);
+    setLevel('facade');
+  }, []);
+
   const openPin = useCallback(() => {
     setPinError(null);
     void ScreenCapture.preventScreenCaptureAsync(CAPTURE_KEY)
@@ -92,33 +135,56 @@ export function AccessProvider({ children }: PropsWithChildren) {
   }, []);
 
   const submitPin = useCallback(async (pin: string) => {
-    if (Date.now() < blockedUntil.current) {
-      setPinError('Слишком много попыток. Подождите 30 секунд.');
+    const remaining = await getRateLimitRemainingMs('pin');
+    if (remaining > 0) {
+      setPinError(secondsMessage(remaining));
       return false;
     }
     if (await verifyDecoyPin(pin)) {
-      attempts.current = 0;
       setPinError(null);
       setLevel('decoy');
+      void clearFailedAttempts('pin').catch(() => undefined);
       return true;
     }
-    attempts.current += 1;
-    if (attempts.current >= 5) {
-      attempts.current = 0;
-      blockedUntil.current = Date.now() + 30_000;
-      setPinError('Слишком много попыток. Подождите 30 секунд.');
-    } else {
-      setPinError('Неверный PIN');
-    }
+    const delay = await recordFailedAttempt('pin');
+    setPinError(delay > 0 ? secondsMessage(delay) : 'Неверный PIN');
     return false;
   }, []);
 
   const tryUnlockVault = useCallback(async (phrase: string) => {
     if (!(await verifyVaultTrigger(phrase))) return false;
-    const vaultKey = await getOrCreateVaultKey();
-    await initializeVaultDatabase(vaultKey);
-    setLevel('vault');
+    setVaultPasswordError(null);
+    setLevel('vault-password');
     return true;
+  }, []);
+
+  const submitVaultPassword = useCallback(async (password: string) => {
+    const remaining = await getRateLimitRemainingMs('vault');
+    if (remaining > 0) {
+      setVaultPasswordError(secondsMessage(remaining));
+      return false;
+    }
+    const vaultKey = await deriveVerifiedVaultKey(password);
+    if (!vaultKey) {
+      const delay = await recordFailedAttempt('vault');
+      setVaultPasswordError(delay > 0 ? secondsMessage(delay) : 'Неверный пароль');
+      return false;
+    }
+    try {
+      await initializeVaultDatabase(vaultKey);
+    } catch {
+      setVaultPasswordError('Зашифрованная база повреждена или создана с другим ключом');
+      return false;
+    }
+    setVaultPasswordError(null);
+    setLevel('vault');
+    void clearFailedAttempts('vault').catch(() => undefined);
+    return true;
+  }, []);
+
+  const cancelVaultPassword = useCallback(() => {
+    setVaultPasswordError(null);
+    setLevel('decoy');
   }, []);
 
   const beginExternalInteraction = useCallback(() => {
@@ -135,10 +201,15 @@ export function AccessProvider({ children }: PropsWithChildren) {
       ready,
       error,
       pinError,
+      vaultPasswordError,
+      triggerLength,
+      completeSetup,
       openPin,
       cancelPin,
       submitPin,
       tryUnlockVault,
+      submitVaultPassword,
+      cancelVaultPassword,
       beginExternalInteraction,
       endExternalInteraction,
       lock,
@@ -148,10 +219,15 @@ export function AccessProvider({ children }: PropsWithChildren) {
       ready,
       error,
       pinError,
+      vaultPasswordError,
+      triggerLength,
+      completeSetup,
       openPin,
       cancelPin,
       submitPin,
       tryUnlockVault,
+      submitVaultPassword,
+      cancelVaultPassword,
       beginExternalInteraction,
       endExternalInteraction,
       lock,

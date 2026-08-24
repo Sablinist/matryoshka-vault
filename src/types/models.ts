@@ -1,13 +1,26 @@
-export type AccessLevel = 'facade' | 'pin' | 'decoy' | 'vault';
+export type AccessLevel =
+  | 'setup'
+  | 'facade'
+  | 'pin'
+  | 'decoy'
+  | 'vault-password'
+  | 'vault';
 
 export interface DecoyNote {
   id: string;
   title: string;
   body: string;
-  comment: string;
+  commentCount: number;
   isGateway: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface DecoyComment {
+  id: string;
+  noteId: string;
+  body: string;
+  createdAt: number;
 }
 
 export interface PrivateNote {

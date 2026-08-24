@@ -5,26 +5,23 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
 import { Card } from '@/components/Card';
+import {
+  constructPhrase,
+  TOTAL_PHRASE_COMBINATIONS,
+} from '@/core/phrase-constructor';
 import { SecretGestureGate } from '@/core/SecretGestureGate';
 import { useAccess } from '@/context/AccessContext';
 import { addMood, listMoods } from '@/services/database.service';
 import { colors, radius } from '@/theme';
 import type { MoodEntry } from '@/types/models';
 
-const PHRASES = [
-  'Маленький шаг тоже меняет маршрут.',
-  'Сегодня достаточно сделать главное.',
-  'Не торопись — ясность любит тишину.',
-  'Хорошая идея начинается с любопытства.',
-  'Иногда пауза продуктивнее рывка.',
-  'Собери день из вещей, которые тебе важны.',
-];
-
 const MOODS = ['😞', '😕', '😐', '🙂', '🤩'];
+const COMBINATION_MILLIONS = Math.floor(TOTAL_PHRASE_COMBINATIONS / 1_000_000);
 
 export function FacadeScreen() {
   const { openPin } = useAccess();
-  const [phraseIndex, setPhraseIndex] = useState(0);
+  const [phrase, setPhrase] = useState(() => constructPhrase());
+  const [phraseNumber, setPhraseNumber] = useState(1);
   const [moods, setMoods] = useState<MoodEntry[]>([]);
   const secretGesture = useRef(new SecretGestureGate());
 
@@ -47,6 +44,11 @@ export function FacadeScreen() {
     refreshMoods();
   };
 
+  const buildNewPhrase = () => {
+    setPhrase((current) => constructPhrase(Math.random, current));
+    setPhraseNumber((current) => current + 1);
+  };
+
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -60,23 +62,42 @@ export function FacadeScreen() {
         </View>
 
         <View style={styles.intro}>
-          <Text style={styles.eyebrow}>МЫСЛЬ НА СЕГОДНЯ</Text>
-          <Text style={styles.heading}>Немного ясности для обычного дня</Text>
+          <Text style={styles.eyebrow}>СЛУЧАЙНОСТЬ С ГРАММАТИКОЙ</Text>
+          <Text style={styles.heading}>Собери мысль, которой ещё не было</Text>
         </View>
 
         <Card style={styles.phraseCard}>
-          <View style={styles.quoteMark}>
-            <Text style={styles.quoteMarkText}>“</Text>
+          <View style={styles.constructorHeader}>
+            <View style={styles.quoteMark}>
+              <Ionicons name="dice-outline" size={25} color={colors.facade} />
+            </View>
+            <View style={styles.constructorHeading}>
+              <Text style={styles.constructorTitle}>КОНСТРУКТОР ФРАЗ</Text>
+              <Text style={styles.constructorHint}>восемь независимых деталей</Text>
+            </View>
           </View>
-          <Text style={styles.phrase}>{PHRASES[phraseIndex]}</Text>
-          <Text style={styles.phraseMeta}>Фраза #{phraseIndex + 1}</Text>
+
+          <Text style={styles.phrase}>{phrase.text}</Text>
+
+          <View style={styles.partsGrid}>
+            {phrase.parts.map((part) => (
+              <View key={part.id} style={styles.partChip}>
+                <Text style={styles.partLabel}>{part.label}</Text>
+                <Text style={styles.partValue}>{part.value}</Text>
+              </View>
+            ))}
+          </View>
+
+          <Text style={styles.phraseMeta}>
+            Сборка #{phraseNumber} · более {COMBINATION_MILLIONS} млн сочетаний
+          </Text>
         </Card>
 
         <Button
-          label="Новая фраза"
+          label="Собрать новую фразу"
           delayLongPress={2_000}
           onLongPress={handleLongPress}
-          onPress={() => setPhraseIndex((current) => (current + 1) % PHRASES.length)}
+          onPress={buildNewPhrase}
         />
 
         <View style={styles.sectionHeader}>
@@ -119,7 +140,11 @@ const styles = StyleSheet.create({
   intro: { marginTop: 18, gap: 8 },
   eyebrow: { color: colors.facade, fontWeight: '800', fontSize: 12, letterSpacing: 1.5 },
   heading: { color: colors.ink, fontWeight: '900', fontSize: 32, lineHeight: 38, letterSpacing: -1 },
-  phraseCard: { minHeight: 220, justifyContent: 'space-between', overflow: 'hidden' },
+  phraseCard: { gap: 20, overflow: 'hidden' },
+  constructorHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  constructorHeading: { flex: 1, gap: 2 },
+  constructorTitle: { color: colors.facade, fontSize: 12, fontWeight: '900', letterSpacing: 1.1 },
+  constructorHint: { color: colors.muted, fontSize: 12 },
   quoteMark: {
     width: 52,
     height: 52,
@@ -128,8 +153,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  quoteMarkText: { color: colors.facade, fontSize: 40, lineHeight: 50, fontWeight: '900' },
-  phrase: { color: colors.ink, fontSize: 27, fontWeight: '700', lineHeight: 35 },
+  phrase: { color: colors.ink, fontSize: 25, fontWeight: '700', lineHeight: 34 },
+  partsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  partChip: {
+    maxWidth: '100%',
+    backgroundColor: colors.paper,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.line,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    gap: 2,
+  },
+  partLabel: { color: colors.facade, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
+  partValue: { color: colors.ink, fontSize: 14, fontWeight: '700' },
   phraseMeta: { color: colors.muted, fontSize: 13 },
   sectionHeader: { marginTop: 8, gap: 3 },
   sectionTitle: { color: colors.ink, fontSize: 21, fontWeight: '800' },
